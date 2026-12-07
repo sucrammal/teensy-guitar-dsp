@@ -23,6 +23,7 @@ AudioConnection pc3(ampL, 0, usbOut, 0);
 AudioConnection pc4(ampR, 0, usbOut, 1);
 
 float potSmooth = 0.0f;
+int   potRaw = 0;
 elapsedMicros sinceControl;
 elapsedMillis sinceReport;
 
@@ -37,16 +38,17 @@ void loop() {
   // and a fixed rate is what makes the filter's time constant well-defined.
   if (sinceControl >= 1000000 / CONTROL_HZ) {
     sinceControl = 0;
-    float raw = analogRead(POT_PIN) / 4095.0f;
-    potSmooth += CONTROL_ALPHA * (raw - potSmooth);
+    potRaw = analogRead(POT_PIN);
+    potSmooth += CONTROL_ALPHA * (potRaw / 4095.0f - potSmooth);
     ampL.gain(potSmooth);
     ampR.gain(potSmooth);
   }
 
   if (sinceReport > 500) {
     sinceReport = 0;
-    Serial.printf("pot %.3f  cpu %.2f%%  cpu_peak %.2f%%  blocks_peak %d\n",
-                  potSmooth, AudioProcessorUsage(), AudioProcessorUsageMax(),
+    // raw counts expose a floating pin: it drifts, a driven pin sits still
+    Serial.printf("raw %4d  pot %.3f  cpu %.2f%%  cpu_peak %.2f%%  blocks_peak %d\n",
+                  potRaw, potSmooth, AudioProcessorUsage(), AudioProcessorUsageMax(),
                   AudioMemoryUsageMax());
   }
 }

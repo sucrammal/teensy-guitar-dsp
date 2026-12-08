@@ -26,8 +26,29 @@ def spectrum(x, n=1 << 16):
     return np.fft.rfftfreq(n, 1 / FS), np.abs(np.fft.rfft(seg)) / (n / 4)
 
 
-def welch(x):
-    return signal.welch(x, fs=FS, nperseg=8192, window="hann")
+def welch(x, smooth=True):
+    f, P = signal.welch(x, fs=FS, nperseg=8192, window="hann")
+    return (f, smooth_octave(f, P)) if smooth else (f, P)
+
+
+def smooth_octave(f, P, frac=6.0):
+    """Average P over a 1/frac-octave window.
+
+    A chirp is not stationary, so each Welch window catches the sweep at a
+    different phase and the raw PSD ripples by a few dB. The pattern depends
+    on where the recording started, so it does not cancel in a ratio of two
+    captures. Smoothing removes it, and 1/6 octave is still far finer than
+    anything a 2nd-order response does.
+    """
+    out = np.empty_like(P)
+    r = 2 ** (1 / (2 * frac))
+    for i, fi in enumerate(f):
+        if fi <= 0:
+            out[i] = P[i]
+            continue
+        m = (f >= fi / r) & (f <= fi * r)
+        out[i] = P[m].mean() if m.any() else P[i]
+    return out
 
 
 def fold(f):
@@ -83,9 +104,14 @@ def lowpass():
     print("\n  -3 dB point and roll-off:")
     for cut, _ in files:
         i3 = np.where((f > cut / 5) & (H[cut] < -3))[0]
-        a, b = np.argmin(np.abs(f - 2 * cut)), np.argmin(np.abs(f - 4 * cut))
+        # the chirp only reaches 20 kHz at the very last instant, so the top
+        # octave is too sparsely excited to measure a slope in
+        hi = min(4 * cut, 15000)
+        lo = hi / 2
+        a, b = np.argmin(np.abs(f - lo)), np.argmin(np.abs(f - hi))
+        note = "" if hi == 4 * cut else f"  [measured {lo:.0f}-{hi:.0f} Hz: sweep ends at 20k]"
         print(f"   set {cut:5d} Hz -> -3dB at {f[i3[0]] if len(i3) else float('nan'):7.0f} Hz, "
-              f"{H[cut][b]-H[cut][a]:6.1f} dB/octave above cutoff (ideal -12.0)")
+              f"{H[cut][b]-H[cut][a]:6.1f} dB/octave (ideal -12.0){note}")
 
 
 if __name__ == "__main__":

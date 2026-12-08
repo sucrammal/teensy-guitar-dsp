@@ -81,6 +81,18 @@ static void analyzeACF() {
     if (r[lag] > best) { best = r[lag]; bestLag = lag; }
   }
   if (bestLag <= LAG_MIN || bestLag >= LAG_MAX) { fAcf = 0; return; }
+
+  // Octave errors: r[] peaks at EVERY multiple of the period, and the 1/m
+  // normalisation inflates long lags (fewer terms overlap there), so the
+  // global maximum can land on twice the true period and report the pitch an
+  // octave flat. Prefer the first peak that comes close to the best one.
+  const float OCTAVE_TOL = 0.85f;
+  for (int lag = LAG_MIN + 1; lag < bestLag; lag++) {
+    if (r[lag] > OCTAVE_TOL * best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) {
+      bestLag = lag;
+      break;
+    }
+  }
   fAcf = FS / (bestLag - parabolicOffset(r[bestLag - 1], r[bestLag], r[bestLag + 1]));
 }
 

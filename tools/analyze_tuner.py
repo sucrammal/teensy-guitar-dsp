@@ -45,6 +45,7 @@ if __name__ == "__main__":
     for f in files:
         true = float(re.search(r"tuner_(\d+(?:\.\d+)?)", f.name).group(1))
         d = load(f)
+        d = d[len(d) // 10:]          # drop the previous tone still ringing at capture start
         if not len(d):
             print(f"{true:8.2f}  -- no usable rows in {f.name}")
             continue
@@ -58,7 +59,12 @@ if __name__ == "__main__":
             med = np.median(v)
             c = cents(med, true)
             summary[m].append(abs(c))
-            line += f"{med:8.2f}{c:+9.0f}c "
+            # An octave error is a different failure from imprecision, so count
+            # it separately instead of letting it skew the median.
+            oct_err = np.mean((np.abs(cents(v, true / 2)) < 50) |
+                              (np.abs(cents(v, true * 2)) < 50))
+            flag = f" !oct {oct_err:.0%}" if oct_err > 0.02 else ""
+            line += f"{med:8.2f}{c:+9.0f}c{flag} "
         print(line)
 
     print()

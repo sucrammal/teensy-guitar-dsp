@@ -6,3 +6,8 @@ build/
 recordings/
 venv/
 __pycache__/
+.venv/
+
+# synthetic signals are regenerable: tools/make_test_signals.py
+audio/*.wav
+!audio/baseline.wav

@@ -50,7 +50,13 @@ one, so always check the knob.
 - [ ] **1** — Tuner. A 1024-pt FFT gives 43 Hz bins but low E is 82.4 Hz, so
       plain peak-picking cannot work. Compare zero-pad + parabolic interp,
       autocorrelation/YIN, and harmonic product spectrum.
-- [ ] **2+3** — Distortion and decimation, together. Waveshaping folds
+- [x] **2+3** — Distortion and decimation (`drive_os/`). Same tanh curve run
+      naively at 44.1 kHz vs 8x oversampled, switchable over serial, so the
+      only variable is the rate the nonlinearity runs at. Anti-alias FIR is
+      designed by `tools/design_filters.py` (192-tap Kaiser, flat to 15 kHz,
+      ~90 dB from 25 kHz). Simulation predicts the folded partials drop ~85 dB
+      while the legitimate 15 kHz third harmonic is untouched.
+- [ ] ~~**2+3** — old entry.~~ Waveshaping folds
       harmonics back below Nyquist; fix with 8x oversample → clip → decimating
       lowpass. The headline figure of the report.
 - [ ] **4** — Delay / comb filter, then modulated delay (chorus, flanger) with

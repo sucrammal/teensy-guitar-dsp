@@ -21,8 +21,17 @@ def load(name):
 
 
 def spectrum(x, n=1 << 16):
-    # steady middle third, so onsets and release are not in the window
-    seg = x[len(x) // 3: len(x) // 3 + n] * np.hanning(n)
+    """FFT of the steady part of a capture.
+
+    Recordings are started and stopped by hand, so the tone sits at an
+    arbitrary offset. Locating the sustained stretch beats taking a fixed
+    slice, which can straddle silence and quietly bias every level.
+    """
+    e = np.convolve(x ** 2, np.ones(2048) / 2048, mode="same")
+    hi = np.where(e > 0.5 * e.max())[0]
+    c = (hi[0] + hi[-1]) // 2
+    s = max(0, min(c - n // 2, len(x) - n))
+    seg = x[s:s + n] * np.hanning(n)
     return np.fft.rfftfreq(n, 1 / FS), np.abs(np.fft.rfft(seg)) / (n / 4)
 
 

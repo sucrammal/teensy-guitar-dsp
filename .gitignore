@@ -11,3 +11,4 @@ __pycache__/
 # synthetic signals are regenerable: tools/make_test_signals.py
 audio/*.wav
 !audio/baseline.wav
+.DS_Store

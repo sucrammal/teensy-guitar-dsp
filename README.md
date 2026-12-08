@@ -43,6 +43,10 @@ one, so always check the knob.
 ## Layers
 
 - [x] **0** — USB passthrough, pot-controlled gain, CPU/memory readout
+- [x] **1a** — Effect bench (`effects/`): clean, biquad lowpass, bitcrusher,
+      soft-clip drive. Switch over serial (`0`-`3`), pot sweeps the parameter.
+      Mode 2 reduces bit depth only; set `crusher.sampleRate()` below 44100 for
+      a naive (unfiltered) decimator — that is the Layer 3 "before" case.
 - [ ] **1** — Tuner. A 1024-pt FFT gives 43 Hz bins but low E is 82.4 Hz, so
       plain peak-picking cannot work. Compare zero-pad + parabolic interp,
       autocorrelation/YIN, and harmonic product spectrum.

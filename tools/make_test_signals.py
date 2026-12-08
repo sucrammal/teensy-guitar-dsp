@@ -18,8 +18,15 @@ def t(seconds):
     return np.arange(int(FS * seconds)) / FS
 
 
-def write(name, mono):
+def write(name, mono, fade_ms=10):
     assert np.max(np.abs(mono)) <= 1.0, f"{name} clips"
+    # A sweep ends mid-cycle, so without this the file clicks on stop and
+    # smears broadband energy across every spectrum measured from it.
+    n = int(FS * fade_ms / 1000)
+    ramp = 0.5 * (1 - np.cos(np.pi * np.arange(n) / n))
+    mono = mono.copy()
+    mono[:n] *= ramp
+    mono[-n:] *= ramp[::-1]
     stereo = np.column_stack([mono, mono])
     wavfile.write(OUT / name, FS, (stereo * 32767).astype(np.int16))
     print(f"{name:24s} {len(mono)/FS:4.1f}s  peak {np.max(np.abs(mono)):.2f}")

@@ -21,7 +21,7 @@ AudioEffectBitcrusher crusher;
 AudioAmplifier        driveAmp;      // gain into a fixed curve == drive control
 AudioEffectWaveshaper shaper;
 AudioAmplifier        makeup;
-AudioMixer4           select;
+AudioMixer4           fxMix;
 AudioOutputUSB        usbOut;
 
 // Guitar is mono, so process one channel and fan out at the end: half the CPU
@@ -33,13 +33,13 @@ AudioConnection c3(usbIn, 0, driveAmp, 0);
 AudioConnection c4(driveAmp, 0, shaper, 0);
 AudioConnection c5(shaper,   0, makeup, 0);
 
-AudioConnection m0(clean,   0, select, 0);
-AudioConnection m1(lowpass, 0, select, 1);
-AudioConnection m2(crusher, 0, select, 2);
-AudioConnection m3(makeup,  0, select, 3);
+AudioConnection m0(clean,   0, fxMix, 0);
+AudioConnection m1(lowpass, 0, fxMix, 1);
+AudioConnection m2(crusher, 0, fxMix, 2);
+AudioConnection m3(makeup,  0, fxMix, 3);
 
-AudioConnection o0(select, 0, usbOut, 0);
-AudioConnection o1(select, 0, usbOut, 1);
+AudioConnection o0(fxMix, 0, usbOut, 0);
+AudioConnection o1(fxMix, 0, usbOut, 1);
 
 const char *MODE_NAME[4] = {"clean", "lowpass", "bitcrush", "drive"};
 int   mode      = 0;
@@ -52,7 +52,7 @@ elapsedMillis sinceReport;
 
 void setMode(int m) {
   mode = m;
-  for (int i = 0; i < 4; i++) select.gain(i, i == m ? 1.0f : 0.0f);
+  for (int i = 0; i < 4; i++) fxMix.gain(i, i == m ? 1.0f : 0.0f);
   lastParam = -1.0f;  // force the new effect's parameter to be applied
 }
 

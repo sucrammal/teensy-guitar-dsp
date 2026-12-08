@@ -66,3 +66,17 @@ Candidates after that: bitcrusher (SQNR vs word length), auto-wah
 
 - One fixed test clip for every experiment, so spectra are comparable.
 - Record the Teensy return per setting; analyse offline in numpy/scipy.
+
+## Compile without the IDE
+
+Arduino IDE 2.x bundles `arduino-cli`. Checking a sketch compiles is faster
+than clicking Verify:
+
+```bash
+CLI="/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"
+"$CLI" compile --fqbn teensy:avr:teensy41:usb=serialmidiaudio effects
+```
+
+Avoid naming an audio object `select`: it collides with POSIX `select()`,
+which the Teensy core pulls in, and the error points at every `AudioConnection`
+instead of the declaration.

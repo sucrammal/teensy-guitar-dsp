@@ -40,9 +40,29 @@ class AudioEffectDriveOS : public AudioStream {
 public:
   AudioEffectDriveOS() : AudioStream(1, inputQueueArray) {}
 
+  // Drive must be applied INSIDE this object, in float, after interpolation.
+  // An AudioAmplifier ahead of it works in int16 and saturates, so the
+  // clipping would happen at 44.1 kHz and alias before oversampling could
+  // help -- which makes both paths measure the same.
+  void setDrive(float g) { drive = g; }
+  void setOversampling(bool on) { useOS = on; }
+
   void update() override {
     audio_block_t *block = receiveWritable(0);
     if (!block) return;
+    const float g = drive;
+
+    if (!useOS) {
+      // Identical arithmetic at the base rate: the only variable between the
+      // two modes is the sample rate the nonlinearity runs at.
+      for (int n = 0; n < AUDIO_BLOCK_SAMPLES; n++) {
+        float v = shape(g * block->data[n] * (1.0f / 32768.0f)) * 32767.0f;
+        block->data[n] = v > 32767.0f ? 32767 : (v < -32768.0f ? -32768 : (int16_t)v);
+      }
+      transmit(block);
+      release(block);
+      return;
+    }
 
     // --- polyphase interpolation by 8 ---
     static float up[NOS];
@@ -58,7 +78,7 @@ public:
     }
 
     // --- the nonlinearity, at 8x rate ---
-    for (int i = 0; i < NOS; i++) up[i] = shape(up[i]);
+    for (int i = 0; i < NOS; i++) up[i] = shape(g * up[i]);
 
     // --- decimation by 8: filter, then keep every 8th sample ---
     for (int n = 0; n < AUDIO_BLOCK_SAMPLES; n++) {
@@ -79,6 +99,8 @@ public:
 
 private:
   audio_block_t *inputQueueArray[1];
+  volatile float drive = 1.0f;
+  volatile bool  useOS = true;
   float xHist[XBUF] = {0};
   float yHist[YBUF] = {0};
   int   xPos = 0, yPos = 0;
@@ -86,22 +108,16 @@ private:
 
 AudioInputUSB         usbIn;
 AudioAmplifier        clean;
-AudioAmplifier        driveAmp;
-AudioEffectWaveshaper naive;
-AudioEffectDriveOS    oversampled;
-AudioAmplifier        makeupN, makeupO;
+AudioEffectDriveOS    driveFx;
+AudioAmplifier        makeup;
 AudioMixer4           fxMix;
 AudioOutputUSB        usbOut;
 
 AudioConnection c0(usbIn, 0, clean, 0);
-AudioConnection c1(usbIn, 0, driveAmp, 0);
-AudioConnection c2(driveAmp, 0, naive, 0);
-AudioConnection c3(driveAmp, 0, oversampled, 0);
-AudioConnection c4(naive, 0, makeupN, 0);
-AudioConnection c5(oversampled, 0, makeupO, 0);
-AudioConnection m0(clean,   0, fxMix, 0);
-AudioConnection m1(makeupN, 0, fxMix, 1);
-AudioConnection m2(makeupO, 0, fxMix, 2);
+AudioConnection c1(usbIn, 0, driveFx, 0);
+AudioConnection c2(driveFx, 0, makeup, 0);
+AudioConnection m0(clean,  0, fxMix, 0);
+AudioConnection m1(makeup, 0, fxMix, 1);
 AudioConnection o0(fxMix, 0, usbOut, 0);
 AudioConnection o1(fxMix, 0, usbOut, 1);
 
@@ -113,7 +129,9 @@ elapsedMillis sinceReport;
 
 void setMode(int m) {
   mode = m;
-  for (int i = 0; i < 3; i++) fxMix.gain(i, i == m ? 1.0f : 0.0f);
+  fxMix.gain(0, m == 0 ? 1.0f : 0.0f);
+  fxMix.gain(1, m == 0 ? 0.0f : 1.0f);
+  driveFx.setOversampling(m == 2);
 }
 
 void setup() {
@@ -122,9 +140,7 @@ void setup() {
   potSmooth = analogRead(POT_PIN) / 4095.0f;
   for (int i = 0; i < 257; i++)
     shapeTable[i] = tanhf(2.5f * (-1.0f + 2.0f * i / 256.0f));
-  naive.shape(shapeTable, 257);
-  makeupN.gain(0.4f);
-  makeupO.gain(0.4f);
+  makeup.gain(0.4f);
   setMode(0);
 }
 
@@ -137,7 +153,7 @@ void loop() {
     sinceControl = 0;
     potSmooth += CONTROL_ALPHA * (analogRead(POT_PIN) / 4095.0f - potSmooth);
     clean.gain(potSmooth);
-    driveAmp.gain(0.5f + potSmooth * 30.0f);
+    driveFx.setDrive(0.5f + potSmooth * 30.0f);
   }
   if (sinceReport > 500) {
     sinceReport = 0;

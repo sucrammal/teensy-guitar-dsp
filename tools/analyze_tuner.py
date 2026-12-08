@@ -33,7 +33,7 @@ def load(path):
 
 if __name__ == "__main__":
     files = sorted(LOGS.glob("tuner_*.csv"),
-                   key=lambda p: float(re.search(r"tuner_([\d.]+)", p.name).group(1)))
+                   key=lambda p: float(re.search(r"tuner_(\d+(?:\.\d+)?)", p.name).group(1)))
     if not files:
         raise SystemExit(f"no logs in {LOGS}")
 
@@ -43,7 +43,7 @@ if __name__ == "__main__":
     print(f"{'':>13s}" + "   Hz      cents" * 3)
     summary = {0: [], 1: [], 2: []}
     for f in files:
-        true = float(re.search(r"tuner_([\d.]+)", f.name).group(1))
+        true = float(re.search(r"tuner_(\d+(?:\.\d+)?)", f.name).group(1))
         d = load(f)
         if not len(d):
             print(f"{true:8.2f}  -- no usable rows in {f.name}")

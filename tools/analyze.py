@@ -114,7 +114,39 @@ def lowpass():
               f"{H[cut][b]-H[cut][a]:6.1f} dB/octave (ideal -12.0){note}")
 
 
+def dfs_harmonics(f0=5000.0, amp_in=0.13, drive=30.5):
+    """Predict harmonic AMPLITUDES from the DFS of the distorted waveform.
+
+    The output of a memoryless nonlinearity driven by a sine is periodic with
+    the input period, so it has a Discrete Fourier Series. Evaluating the
+    sketch's own lookup table at 64x oversampling gives the true harmonic
+    coefficients before any aliasing, and folding them to baseband predicts
+    what the 44.1 kHz capture must contain -- location and level, not just
+    location. Defaults match the sine5k_drive_30 capture.
+    """
+    print("\n=== Drive: DFS-predicted harmonic levels vs measured ===")
+    table = np.tanh(2.5 * np.linspace(-1, 1, 257))     # the sketch's curve
+    OS, H = 64, 1024
+    n = np.arange(OS * H)
+    y = np.interp(np.clip(drive * amp_in * np.sin(2 * np.pi * n / H), -1, 1),
+                  np.linspace(-1, 1, 257), table)
+    a = np.abs(np.fft.rfft(y)) / (len(n) / 2)
+    a /= a[H]                                           # relative to fundamental
+
+    x = load("sine5k_drive_30.wav")
+    f, X = spectrum(x)
+    X = X / X[np.argmin(np.abs(f - f0))]
+    print(f"  {'harm':>5s} {'true':>10s} {'lands at':>10s} {'DFS':>9s} {'measured':>10s} {'diff':>7s}")
+    for h in range(3, 20, 2):
+        pred = 20 * np.log10(a[h * H] + 1e-12)
+        land = fold(h * f0)
+        i = np.argmin(np.abs(f - land))
+        meas = 20 * np.log10(X[max(0, i - 4):i + 5].max())
+        print(f"  {h:4d}f {h*f0:9.0f}Hz {land:9.0f}Hz {pred:8.1f}dB {meas:9.1f}dB {meas-pred:+6.1f}")
+
+
 if __name__ == "__main__":
     bitcrush()
     drive()
+    dfs_harmonics()
     lowpass()

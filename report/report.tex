@@ -100,7 +100,7 @@ E4 & 100\% & $-4.5$ & $-0.1$ & 32\%\\
 \end{tabular}
 \end{table}
 
-\textbf{A guitar recording.} A sine is the easy case, so we ran the same Python estimators on \code{audio/baseline.wav}, the audio of a guitar-tuning video from YouTube in which each open string is played four times in standard tuning (\code{guitar\_real.py}). We analysed a 2048-sample frame every 46\,ms from 0.2 to 2.2\,s after each pluck, 1056 frames in all. As the true pitch of each frame we took the fundamental's peak in a zero-padded 8192-point FFT centred on the same instant, which has four times the frequency resolution. For low E, whose fundamental is weak, we used half the frequency of the 2nd harmonic. Table~\ref{tab:guitar} shows three things.
+\textbf{A guitar recording.} A sine is the easy case, so we ran the same Python estimators on \code{audio/baseline.wav}, the audio of a guitar-tuning video from YouTube~[7] in which each open string is played four times in standard tuning (\code{guitar\_real.py}). We analysed a 2048-sample frame every 46\,ms from 0.2 to 2.2\,s after each pluck, 1056 frames in all. As the true pitch of each frame we took the fundamental's peak in a zero-padded 8192-point FFT centred on the same instant, which has four times the frequency resolution. For low E, whose fundamental is weak, we used half the frequency of the 2nd harmonic. Table~\ref{tab:guitar} shows three things.
 
 \emph{The FFT methods fail on the low strings.} Low E's fundamental is 16\,dB weaker than its 2nd harmonic (Fig.~\ref{fig:guitar}, left), so the largest bin belongs to the wrong harmonic, and method B never found the fundamental. On A2 and D3 it jumped to the 2nd harmonic in 28\% and 13\% of frames. The test tones could not show this.
 
@@ -182,5 +182,6 @@ Both effects run in real time on a microcontroller that costs about \$30. Of the
 \item A. de Cheveign\'e and H. Kawahara, ``YIN, a fundamental frequency estimator for speech and music,'' \emph{J. Acoust. Soc. Am.}, vol.~111, no.~4, pp.~1917--1930, 2002.
 \item J. Pakarinen and D.\,T. Yeh, ``A review of digital techniques for modeling vacuum-tube guitar amplifiers,'' \emph{Computer Music J.}, vol.~33, no.~2, pp.~85--100, 2009.
 \item PJRC, ``Teensy Audio Library.'' \url{https://www.pjrc.com/teensy/td_libs_Audio.html}
+\item 187Guitarplayer, ``Perfect Guitar Tuner (E Standard = E A D G B E),'' YouTube video. \url{https://youtu.be/DxkMQvmKZaM} (accessed Dec.~18, 2026).
 \end{enumerate}}
 \end{document}

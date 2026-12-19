@@ -84,7 +84,9 @@ inside the object, ahead of the clamp. Modes 0-2 are unchanged.
 - **On the Teensy:** the tuner logs in `logs/` (sine tones, before the sign
   fix), including the octave-error before/after.
 - **Guitar clip:** `audio/baseline.wav` is the audio of a guitar-tuning video
-  from YouTube (standard tuning, each open string played four times).
+  from YouTube (standard tuning, each open string played four times):
+  ["Perfect Guitar Tuner (E Standard = E A D G B E)"](https://youtu.be/DxkMQvmKZaM)
+  by 187Guitarplayer.
 - **Modelled:** everything about the drive, and the tuner on the guitar clip.
   `tools/simulate_drive.py` follows `drive_os.ino` step for step, and
   `tools/host_test/` compiles the sketch itself on a PC and checks the model

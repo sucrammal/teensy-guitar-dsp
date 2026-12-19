@@ -1,0 +1,35 @@
+=== Tuner on the guitar clip ===
+onset spacing: 2.820-2.828 s
+low E, partials 3-7 vs the 2nd: within 0.2 cents of harmonic (median)
+waveform correlation of plucks 2-4 with pluck 1 (1 s, best alignment):
+  E2: 0.999 0.999 0.999
+  A2: 0.998 0.999 0.998
+  D3: 0.643 0.644 0.642
+  G3: 0.998 0.999 0.999
+  B3: 0.998 0.999 0.998
+  E4: 0.995 0.998 0.997
+
+     frames   h2-h1 | B on f0 B on 2f0 B err on f0 | C as written  C fixed | octave w/o rule
+E2      176   +16.2 |      0%      76%           - |         +2.1     +0.7 |              0%
+A2      176    -1.3 |     71%      28%       +13.3 |         -0.4     +2.5 |              0%
+D3      176    -1.3 |     87%      13%        +5.9 |         +3.0     +2.5 |             15%
+G3      176    -3.9 |    100%       0%        -2.6 |         +1.3     -0.1 |             41%
+B3      176    -3.9 |    100%       0%        -4.9 |         -6.6     -0.1 |             52%
+E4      176    -9.6 |    100%       0%        -3.0 |         -4.5     -0.1 |             32%
+
+all 1056 frames, ACF: median |error| as written 3.2 c, fixed 0.8 c
+  within 5 c of the reference: 73% as written, 98% fixed
+  worst string median: 6.6 c as written, 2.5 c fixed
+  octave errors with the rule: 0.0%; largest single-frame error, fixed: 11.5 c
+wrote figs/guitar_tuner.png
+
+=== Drive on the guitar clip, g = 30.5: error vs 64x reference below 15 kHz (dB) ===
+       naive      8x after 8x before
+E2     -76.2         -86.2     -85.5
+A2     -73.3         -82.5     -82.4
+D3     -68.0         -78.5     -80.2
+G3     -72.4         -79.8     -79.6
+B3     -68.8         -77.1     -77.1
+E4     -66.0         -74.6     -76.3
+range: naive -66.0 to -76.2, 8x before clamp -76.3 to -85.5
+same metric, 5 kHz sine: naive -15.9, 8x before clamp -76.9

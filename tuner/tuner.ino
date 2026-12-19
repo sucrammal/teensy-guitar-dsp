@@ -93,7 +93,12 @@ static void analyzeACF() {
       break;
     }
   }
-  fAcf = FS / (bestLag - parabolicOffset(r[bestLag - 1], r[bestLag], r[bestLag + 1]));
+  // parabolicOffset() returns where the vertex sits relative to bestLag, so it
+  // is ADDED, as analyzeFFT() does. This line subtracted it until
+  // tools/tuner_model.py showed that the minus sign reproduces, to 0.1 cent,
+  // the 4-5 cent flat readings logged on B3 and E4. The logs in logs/ were
+  // taken before this fix.
+  fAcf = FS / (bestLag + parabolicOffset(r[bestLag - 1], r[bestLag], r[bestLag + 1]));
 }
 
 void setup() {

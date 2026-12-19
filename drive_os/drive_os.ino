@@ -1,9 +1,19 @@
 // Layer 3: the same soft-clip curve, naive vs 8x oversampled.
 //
 // Serial:  0 clean   1 naive drive   2 oversampled drive
-// Pot sets drive on both paths, so 1 and 2 are a controlled comparison:
+//          3 oversampled drive, makeup gain ahead of the output clamp
+// Pot sets drive on every path, so 1 and 2 are a controlled comparison:
 // identical curve, identical gain, the only difference is the rate the
 // nonlinearity runs at.
+//
+// Mode 2 is the oversampler as first built. Its makeup gain sits after the
+// object, so at high drive the decimator's overshoot (a band-limited square
+// wave peaks near 1.17x full scale) reaches the int16 clamp in update(). That
+// clamp is a hard clip at 44.1 kHz, and it aliases all over again. Mode 3
+// applies the same gain inside the object, in float, ahead of the clamp.
+// Modes 0-2 are unchanged, so earlier captures stay comparable.
+// tools/simulate_drive.py measures all three; tools/host_test runs this file
+// on a PC.
 //
 // Tools > Board: Teensy 4.1   USB Type: Serial + MIDI + Audio
 
@@ -45,18 +55,24 @@ public:
   // clipping would happen at 44.1 kHz and alias before oversampling could
   // help -- which makes both paths measure the same.
   void setDrive(float g) { drive = g; }
+
+  // Gain applied in float just before the int16 clamp. 1.0 leaves the output
+  // as it was; anything that keeps the decimator's overshoot under full scale
+  // stops the clamp from clipping.
+  void setOutputGain(float g) { outGain = g; }
   void setOversampling(bool on) { useOS = on; }
 
   void update() override {
     audio_block_t *block = receiveWritable(0);
     if (!block) return;
     const float g = drive;
+    const float og = outGain;
 
     if (!useOS) {
       // Identical arithmetic at the base rate: the only variable between the
       // two modes is the sample rate the nonlinearity runs at.
       for (int n = 0; n < AUDIO_BLOCK_SAMPLES; n++) {
-        float v = shape(g * block->data[n] * (1.0f / 32768.0f)) * 32767.0f;
+        float v = og * shape(g * block->data[n] * (1.0f / 32768.0f)) * 32767.0f;
         block->data[n] = v > 32767.0f ? 32767 : (v < -32768.0f ? -32768 : (int16_t)v);
       }
       transmit(block);
@@ -89,7 +105,7 @@ public:
       float acc = 0.0f;
       for (int k = 0; k < AA_NTAPS; k++)
         acc += aaCoeff[k] * yHist[(yPos - 1 - k) & YMASK];
-      float v = acc * 32767.0f;
+      float v = og * acc * 32767.0f;
       block->data[n] = v > 32767.0f ? 32767 : (v < -32768.0f ? -32768 : (int16_t)v);
     }
 
@@ -100,6 +116,7 @@ public:
 private:
   audio_block_t *inputQueueArray[1];
   volatile float drive = 1.0f;
+  volatile float outGain = 1.0f;
   volatile bool  useOS = true;
   float xHist[XBUF] = {0};
   float yHist[YBUF] = {0};
@@ -121,7 +138,8 @@ AudioConnection m1(makeup, 0, fxMix, 1);
 AudioConnection o0(fxMix, 0, usbOut, 0);
 AudioConnection o1(fxMix, 0, usbOut, 1);
 
-const char *MODE_NAME[3] = {"clean", "naive", "oversampled"};
+const char *MODE_NAME[4] = {"clean", "naive", "oversampled", "oversampled_fixed"};
+const float MAKEUP = 0.4f;
 int   mode = 0;
 float potSmooth = 0.0f;
 elapsedMicros sinceControl;
@@ -131,7 +149,14 @@ void setMode(int m) {
   mode = m;
   fxMix.gain(0, m == 0 ? 1.0f : 0.0f);
   fxMix.gain(1, m == 0 ? 0.0f : 1.0f);
-  driveFx.setOversampling(m == 2);
+  driveFx.setOversampling(m >= 2);
+  // Mode 3 moves the makeup gain from the amplifier after the object to the
+  // inside of it. Both change together so no block gets the gain twice or
+  // not at all.
+  AudioNoInterrupts();
+  driveFx.setOutputGain(m == 3 ? MAKEUP : 1.0f);
+  makeup.gain(m == 3 ? 1.0f : MAKEUP);
+  AudioInterrupts();
 }
 
 void setup() {
@@ -140,14 +165,13 @@ void setup() {
   potSmooth = analogRead(POT_PIN) / 4095.0f;
   for (int i = 0; i < 257; i++)
     shapeTable[i] = tanhf(2.5f * (-1.0f + 2.0f * i / 256.0f));
-  makeup.gain(0.4f);
   setMode(0);
 }
 
 void loop() {
   if (Serial.available()) {
     int c = Serial.read();
-    if (c >= '0' && c <= '2') setMode(c - '0');
+    if (c >= '0' && c <= '3') setMode(c - '0');
   }
   if (sinceControl >= 1000) {
     sinceControl = 0;

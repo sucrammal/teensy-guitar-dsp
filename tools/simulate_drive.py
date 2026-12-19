@@ -1,21 +1,23 @@
-"""Bit-faithful offline model of drive_os.ino: naive vs 8x oversampled tanh.
+"""Offline model of drive_os.ino: the same tanh curve naive, and 8x oversampled.
 
     python tools/simulate_drive.py
 
-Runs the firmware's exact arithmetic (257-point tanh lookup with linear
-interpolation, the 192-tap Kaiser FIR from aa_filter.h, polyphase x8
-interpolation and decimation, int16 output) on the repo's test signals and the
-guitar baseline. Each path is scored against a reference made by running the
-same curve at 64x and band-limiting to 20 kHz with a near-ideal filter, so the
-reference contains every legitimate harmonic below Nyquist and no aliases.
+Follows the sketch's arithmetic step for step: the 257-point tanh table with
+linear interpolation, the 192-tap Kaiser FIR read from aa_filter.h, polyphase
+x8 interpolation, the curve at 352.8 kHz, decimation, and the int16 output
+stage. tools/host_test compiles the sketch itself on a PC and checks this
+model against it sample by sample.
 
-    alias-to-signal ratio (ASR) = power(out - ref) / power(ref), in dB
+Aliasing is measured exactly for sine inputs. A 5 kHz sine repeats every 441
+samples, so an FFT over 74 whole periods (no window) puts every harmonic and
+every alias on its own bin. Bins at 5 and 15 kHz are wanted output; every
+other bin is error. Other test frequencies are chosen on the same bin grid.
 
-Writes figures to figs/ and prints the numbers quoted in the report.
+Writes figs/aa_filter.png, figs/drive_sine5k.png, figs/drive_sweep.png and
+prints the numbers quoted in the report.
 """
 import pathlib, numpy as np
 from scipy import signal
-from scipy.io import wavfile
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -23,12 +25,14 @@ import matplotlib.pyplot as plt
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIGS = ROOT / "figs"; FIGS.mkdir(exist_ok=True)
 FS, L = 44100, 8
+MAKEUP = 0.4                 # the sketch's makeup gain
 
 # --- firmware pieces -------------------------------------------------------
-TABLE = np.tanh(2.5 * np.linspace(-1, 1, 257)).astype(np.float32)
+TABLE = np.tanh(2.5 * np.linspace(-1, 1, 257)).astype(np.float32).astype(np.float64)
 
 
 def shape(x):
+    """The sketch's shape(): clamp to +/-1, then a linearly interpolated lookup."""
     xi = np.clip(x, -1.0, 1.0)
     pos = (xi + 1.0) * 128.0
     i = np.minimum(pos.astype(np.int64), 255)
@@ -47,60 +51,79 @@ H = load_aa()
 
 
 def to_int16(v):
+    """The sketch's output stage: scale, clamp, truncate toward zero."""
     return np.clip(v * 32767.0, -32768, 32767).astype(np.int16) / 32768.0
 
 
-def naive(x, g):
-    return to_int16(shape(g * x))
+def naive(x, g, headroom=1.0, quantise=True):
+    y = headroom * shape(g * x)
+    return to_int16(y) if quantise else y
 
 
-def oversampled(x, g, headroom=1.0):
-    """headroom=1.0 is drive_os.ino as committed. headroom=0.4 moves the
-    sketch's makeup gain inside the object, ahead of the int16 clamp."""
+def decimator_output(x, g):
+    """The oversampled path up to, but not including, the output stage."""
     up = np.zeros(len(x) * L); up[::L] = x
     up = signal.lfilter(H, 1.0, up) * L          # == the polyphase loop
-    y = signal.lfilter(H, 1.0, shape(g * up))[::L]
-    return to_int16(headroom * y)
+    # the sketch filters after pushing all 8 new samples, so each output is
+    # the filter state at oversampled index 8n + 7
+    return signal.lfilter(H, 1.0, shape(g * up))[L - 1::L]
 
 
-OS_DELAY = (len(H) - 1) / L                      # two linear-phase FIRs at 8x: 23.875 samples
+def oversampled(x, g, headroom=1.0, quantise=True):
+    """headroom=1.0 is the oversampler as first built: the makeup gain sits
+    downstream, after the int16 clamp. headroom=MAKEUP applies it inside the
+    object, ahead of the clamp. quantise=False skips the int16 stage."""
+    y = headroom * decimator_output(x, g)
+    return to_int16(y) if quantise else y
+
+
+# Two 192-tap linear-phase FIRs at 8x (191 samples), less the 7-sample offset
+# of the decimation phase: exactly 23 base-rate samples.
+OS_DELAY = ((len(H) - 1) - (L - 1)) / L
 
 
 def reference(x, g, R=64):
-    """Same curve at 64x, then a long near-ideal 20 kHz lowpass. No aliasing."""
+    """The same curve at 64x the sample rate, then back down. Its own aliases
+    start above 1.4 MHz, so below 15 kHz it is the alias-free output."""
     up = signal.resample_poly(x, R, 1, window=("kaiser", 12.0))
-    y = shape(g * up)
-    return signal.resample_poly(y, 1, R, window=("kaiser", 12.0))
+    return signal.resample_poly(shape(g * up), 1, R, window=("kaiser", 12.0))
 
 
 def delay(x, d):
-    """Fractional delay by d samples (FFT phase ramp)."""
+    """Delay by d samples (an FFT phase ramp, so d may be fractional)."""
     n = len(x); k = np.fft.rfftfreq(n)
     return np.fft.irfft(np.fft.rfft(x) * np.exp(-2j * np.pi * k * d), n)
 
 
-def align(y, ref, d=0.0):
-    """Delay the reference by the path's known group delay (fractional for the
-    oversampled path), then fit a gain, so only distortion of the wrong kind
-    remains in y - ref."""
-    n = min(len(y), len(ref))
-    y, ref = y[:n], delay(ref[:n], d)
-    trim = 4096
-    y, ref = y[trim:n - trim], ref[trim:n - trim]
-    a = np.dot(y, ref) / np.dot(ref, ref)
-    return y, a * ref
+NCOH = 441 * 74              # coherent analysis length: bins are 100/74 Hz apart
+M5K = 3700                   # 5 kHz on that grid
 
 
-def asr_db(y, ref, d=0.0):
-    y, r = align(y, ref, d)
-    return 10 * np.log10(np.sum((y - r) ** 2) / np.sum(r ** 2))
+def usb_sine(m, amp=0.13, seconds=2):
+    """A sine on bin m of the NCOH grid, as int16 samples (what USB delivers)."""
+    n = np.arange(int(FS * seconds))
+    return np.round(amp * 32768 * np.sin(2 * np.pi * m * n / NCOH)) / 32768.0
 
 
-def read(name, seconds=None, start=0.0):
-    fs, x = wavfile.read(ROOT / "audio" / name)
-    x = (x[:, 0] if x.ndim > 1 else x).astype(np.float64) / 32768.0
-    s = int(start * fs)
-    return x[s:s + int(seconds * fs)] if seconds else x[s:]
+def coherent_error_db(y, m, fmax=None):
+    """Error power over wanted power for a sine input on bin m, exactly.
+
+    Wanted = bins at multiples of m (the true harmonics below Nyquist). Error
+    = every other bin: aliases, and the int16 stage's rounding. With fmax,
+    both are counted below fmax only.
+    """
+    c = len(y) // 2
+    Y = np.abs(np.fft.rfft(y[c - NCOH // 2:c - NCOH // 2 + NCOH])) ** 2
+    Y[0] = 0
+    legit = np.zeros(len(Y), bool)
+    legit[np.arange(m, len(Y), m)] = True
+    band = np.ones(len(Y), bool) if fmax is None else np.fft.rfftfreq(NCOH, 1 / FS) < fmax
+    return 10 * np.log10(Y[band & ~legit].sum() / Y[band & legit].sum())
+
+
+def sine_alias_db(y):
+    """coherent_error_db for the 5 kHz test tone, over the whole band."""
+    return coherent_error_db(y, M5K)
 
 
 def spec(x, n=1 << 15):
@@ -110,25 +133,8 @@ def spec(x, n=1 << 15):
     return np.fft.rfftfreq(n, 1 / FS), 20 * np.log10(X + 1e-12)
 
 
-def sine_alias_db(y, f0=5000.0):
-    """Aliased power / harmonic power for a sine input, exactly.
-
-    5 kHz has a period of exactly 441 samples at 44.1 kHz, so a rectangular
-    window of 74 periods puts every harmonic AND every alias on an exact bin:
-    no leakage, no reference signal needed. Bins at true harmonics below
-    Nyquist (5k, 15k) are signal; every other bin is alias (or int16 noise).
-    """
-    P, n = 441, 441 * 74
-    c = len(y) // 2
-    Y = np.abs(np.fft.rfft(y[c - n // 2:c - n // 2 + n])) ** 2
-    Y[0] = 0
-    k0 = int(round(f0 * n / FS))
-    legit = [h * k0 for h in range(1, 100) if h * f0 < FS / 2]
-    sig = Y[legit].sum()
-    return 10 * np.log10((Y.sum() - sig) / sig)
-
-
 def fold(f):
+    """Where a component at f lands after sampling at FS."""
     f %= FS
     return FS - f if f > FS / 2 else f
 
@@ -137,89 +143,87 @@ if __name__ == "__main__":
     plt.rcParams.update({"font.family": "serif", "font.size": 8,
                          "axes.grid": True, "grid.alpha": 0.3})
 
-    # ---------- Fig: AA filter -------------------------------------------
+    # ---------- anti-alias filter ----------------------------------------
     w, Hw = signal.freqz(H, worN=1 << 15, fs=FS * L)
-    fig, ax = plt.subplots(figsize=(3.4, 2.0))
+    fig, ax = plt.subplots(figsize=(3.4, 1.7))
     ax.plot(w / 1e3, 20 * np.log10(np.abs(Hw) + 1e-12), lw=0.8, color="k")
     for f0 in [15, 25, 35, 45]:
         ax.axvline(f0, ls=":", lw=0.6, color="tab:red" if f0 > 20 else "tab:green")
-    ax.set(xlim=(0, 60), ylim=(-130, 5), xlabel="frequency (kHz)",
-           ylabel="|H| (dB)", title="192-tap Kaiser anti-alias FIR at 352.8 kHz")
+    ax.set(xlim=(0, 60), ylim=(-130, 5), xlabel="frequency (kHz)", ylabel="|H| (dB)")
     fig.tight_layout(); fig.savefig(FIGS / "aa_filter.png", dpi=300); plt.close(fig)
 
-    # ---------- 5 kHz sine, conditions of the sine5k_drive_30 capture ------
+    # ---------- 5 kHz sine at the level of the hardware drive test --------
     f0, amp, g = 5000.0, 0.13, 30.5
-    x = amp * np.sin(2 * np.pi * f0 * np.arange(FS * 2) / FS)
-    yn, yo, yf = naive(x, g), oversampled(x, g), oversampled(x, g, 0.4)
-    fig, axs = plt.subplots(3, 1, figsize=(3.4, 4.2), sharex=True)
-    for ax, y, t in [(axs[0], yn, "(a) naive: tanh at 44.1 kHz"),
-                     (axs[1], yo, "(b) 8x oversampled, as committed"),
-                     (axs[2], yf, "(c) 8x oversampled, gain before clamp")]:
-        f, D = spec(y); D -= D.max()
-        ax.plot(f / 1e3, D, lw=0.6, color="k")
-        ax.set(ylim=(-140, 5), ylabel="dBc", title=t)
-    pk = []
+    x = usb_sine(M5K, amp)
+    paths = [("(a) naive: tanh at 44.1 kHz", naive(x, g)),
+             ("(b) 8x oversampled, gain after the clamp", oversampled(x, g)),
+             ("(c) 8x oversampled, gain before the clamp", oversampled(x, g, MAKEUP))]
+    fig, axs = plt.subplots(3, 1, figsize=(3.4, 3.5), sharex=True)
+    D = []
+    for ax, (title, y) in zip(axs, paths):
+        f, d = spec(y); d -= d.max(); D.append(d)
+        ax.plot(f / 1e3, d, lw=0.6, color="k")
+        ax.set(ylim=(-140, 8), ylabel="dBc", title=title)
+    rows = []
     for h in range(3, 16, 2):
-        land = fold(h * f0)
-        f, D = spec(yn); D -= D.max()
-        i = np.argmin(np.abs(f - land)); lvl = D[max(0, i - 3):i + 4].max()
-        pk.append((h, h * f0, land, lvl))
-        if h * f0 > FS / 2 and lvl > -80:
-            axs[0].annotate(f"{h}f", (land / 1e3, lvl), fontsize=6, color="tab:red",
-                            ha="center", xytext=(0, 3), textcoords="offset points")
-    axs[0].annotate("3f", (15, pk[0][3]), fontsize=6, color="tab:green",
-                    ha="center", xytext=(0, 3), textcoords="offset points")
+        i = np.argmin(np.abs(f - fold(h * f0)))
+        lv = [d[max(0, i - 3):i + 4].max() for d in D]
+        rows.append((h, h * f0, fold(h * f0), *lv))
+        axs[0].annotate(f"{h}f", (fold(h * f0) / 1e3, lv[0]), fontsize=6, ha="center",
+                        color="tab:red" if h * f0 > FS / 2 else "tab:green",
+                        xytext=(0, 2), textcoords="offset points")
     axs[2].set_xlabel("frequency (kHz)")
     fig.tight_layout(); fig.savefig(FIGS / "drive_sine5k.png", dpi=300); plt.close(fig)
 
-    print("=== 5 kHz sine, amp 0.13, drive 30.5 ===")
-    fo, Do = spec(yo); Do -= Do.max()
-    ff, Df = spec(yf); Df -= Df.max()
-    print(f"{'harm':>5s} {'true Hz':>8s} {'lands':>7s} {'naive':>8s} {'os':>8s} {'os fix':>8s}  (dBc)")
-    for h, ft, land, lvl in pk:
-        i = np.argmin(np.abs(fo - land))
-        lo, lf = Do[max(0, i - 3):i + 4].max(), Df[max(0, i - 3):i + 4].max()
-        print(f"{h:4d}f {ft:8.0f} {land:7.0f} {lvl:8.1f} {lo:8.1f} {lf:8.1f}")
-    for gd in [1, 4, 8, 16, 30.5]:
-        up = np.zeros(len(x) * L); up[::L] = x
-        up = signal.lfilter(H, 1.0, up) * L
-        pkv = np.abs(signal.lfilter(H, 1.0, shape(gd * up))[::L]).max()
-        print(f"  drive {gd:5.1f}: decimator output peak {pkv:.3f} x full scale")
+    print(f"=== 5 kHz sine, amplitude {amp}, drive {g} ===")
+    print(f"{'harm':>5s} {'true Hz':>8s} {'lands':>7s} {'naive':>8s} {'after':>8s} {'before':>8s}  (dBc)")
+    for h, ft, land, a, b, c in rows:
+        print(f"{h:4d}f {ft:8.0f} {land:7.0f} {a:8.1f} {b:8.1f} {c:8.1f}")
 
-    # ---------- ASR vs drive: sine and real guitar ------------------------
-    gtr = read("baseline.wav", seconds=8.0, start=0.5)
-    gtr = gtr / np.max(np.abs(gtr)) * 0.5
+    # ---------- sweep the drive -------------------------------------------
     drives = [1, 2, 4, 8, 16, 30.5]
-    res = {"sine 5 kHz": [], "guitar": []}
-    print("\n=== alias-to-signal ratio (dB) vs drive ===")
-    print(f"{'drive':>6s} {'5k naive':>9s} {'5k os':>7s} {'5k fix':>7s} "
-          f"{'gtr naive':>10s} {'gtr os':>7s} {'gtr fix':>8s}")
+    xf = amp * np.sin(2 * np.pi * M5K * np.arange(FS * 2) / NCOH)    # same tone, not rounded
+    print("\n=== 5 kHz sine: error / wanted power (dB); decimator output peak (x full scale) ===")
+    print(f"{'drive':>6s} {'naive':>8s} {'after':>8s} {'before':>8s} {'before, no int16':>17s} {'peak':>7s}")
+    res = []
     for gd in drives:
-        row = []
-        for key, sig in [("sine 5 kHz", x), ("guitar", gtr)]:
-            r = reference(sig, gd) if key == "guitar" else None
-            outs = (naive(sig, gd), oversampled(sig, gd), oversampled(sig, gd, 0.4))
-            if key.startswith("sine"):
-                v = tuple(sine_alias_db(o) for o in outs)
-            else:
-                v = tuple(asr_db(o, r, d) for o, d in zip(outs, (0, OS_DELAY, OS_DELAY)))
-            res[key].append(v); row += list(v)
-        print(f"{gd:6.1f} " + " ".join(f"{v:8.1f}" for v in row))
+        v = (sine_alias_db(naive(x, gd)), sine_alias_db(oversampled(x, gd)),
+             sine_alias_db(oversampled(x, gd, MAKEUP)),
+             sine_alias_db(oversampled(xf, gd, MAKEUP, quantise=False)),
+             np.abs(decimator_output(x, gd)[4096:]).max())
+        res.append(v)
+        print(f"{gd:6.1f} {v[0]:8.1f} {v[1]:8.1f} {v[2]:8.1f} {v[3]:17.1f} {v[4]:7.3f}")
+    res = np.array(res)
 
-    fig, ax = plt.subplots(figsize=(3.4, 2.2))
-    for key, c in [("sine 5 kHz", "k")]:
-        a = np.array(res[key])
-        ax.semilogx(drives, a[:, 0], "-o", ms=3, lw=0.8, color=c, label="naive (44.1 kHz)")
-        ax.semilogx(drives, a[:, 1], ":^", ms=3, lw=0.8, color=c, label="8x, as committed")
-        ax.semilogx(drives, a[:, 2], "--s", ms=3, lw=0.8, color=c, label="8x, gain before clamp")
-    ax.set(xlabel="drive gain", ylabel="aliased / wanted power (dB)",
-           title="Aliased power vs drive, 5 kHz sine")
-    ax.set_xticks(drives); ax.set_xticklabels([str(d) for d in drives])
-    ax.legend(fontsize=6, loc="center right")
-    fig.tight_layout(); fig.savefig(FIGS / "asr_vs_drive.png", dpi=300); plt.close(fig)
+    # ---------- sweep the input frequency at full drive -------------------
+    # Harmonics between 22.05 and 25 kHz sit in the filter's transition band
+    # and fold to 19.1-22.05 kHz, so the band it protects is 0-19.1 kHz.
+    FMAX = 19100.0
+    ms = [61, 122, 247, 489, 977, 1850, 3700]
+    print(f"\n=== drive {g}: error / wanted power below {FMAX/1e3:.1f} kHz (dB), by input frequency ===")
+    print(f"{'Hz':>8s} {'naive':>8s} {'after':>8s} {'before':>8s} {'before, whole band':>19s}")
+    swp = []
+    for m in ms:
+        xs = usb_sine(m, amp)
+        yb = oversampled(xs, g, MAKEUP)
+        v = (m * FS / NCOH, coherent_error_db(naive(xs, g), m, FMAX),
+             coherent_error_db(oversampled(xs, g), m, FMAX),
+             coherent_error_db(yb, m, FMAX), coherent_error_db(yb, m))
+        swp.append(v)
+        print(f"{v[0]:8.1f} {v[1]:8.1f} {v[2]:8.1f} {v[3]:8.1f} {v[4]:19.1f}")
+    swp = np.array(swp)
+
+    fig, ax = plt.subplots(figsize=(3.4, 2.0))
+    style = [("-o", "naive (44.1 kHz)"), (":^", "8x, gain after clamp"), ("--s", "8x, gain before clamp")]
+    for k, (st, lab) in enumerate(style):
+        ax.semilogx(drives, res[:, k], st, ms=3, lw=0.8, color="k", label=lab)
+    ax.set(xlabel="drive gain g", ylabel="error / wanted power (dB)", ylim=(-128, 0))
+    ax.set_xticks(drives); ax.set_xticklabels([f"{d:g}" for d in drives])
+    ax.minorticks_off()
+    ax.legend(fontsize=6, loc="lower right")
+    fig.tight_layout(); fig.savefig(FIGS / "drive_sweep.png", dpi=300); plt.close(fig)
 
     # ---------- cost ------------------------------------------------------
-    macs_os = L * (len(H) // L) + len(H)
-    print(f"\nMACs per output sample: naive 0, oversampled {macs_os} "
-          f"(+{L} table lookups vs 1)")
-    print(f"= {macs_os * FS / 1e6:.1f} M MAC/s at 44.1 kHz")
+    macs = L * (len(H) // L) + len(H)
+    print(f"\noversampled path: {macs} multiply-accumulates per output sample "
+          f"= {macs * FS / 1e6:.1f} M per second")

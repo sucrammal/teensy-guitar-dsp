@@ -2,6 +2,11 @@
 
 Due **18 December**, one report per team, submitted on CourseWorks.
 
+**The submitted report is [`report/report.pdf`](report/report.pdf).** It covers
+the tuner and the oversampled drive. The plan further down was the starting
+outline: its lowpass and bitcrusher figures depend on captures in
+`recordings/`, which are not in the repository, so they are not in the report.
+
 ## Course guidelines (verbatim)
 
 > **Report format and length:** There is no required template or format. Aim for

@@ -1,0 +1,12 @@
+Sine at each open-string frequency: Teensy log vs Python port (cents from true)
+
+note    true |   A log  A port |  B log  B port |  C log  C port |  C port, sign fixed
+  E2   82.41 |     +76     +76 |   -5.9    -6.2 |   +0.0    -0.5 |                +0.1
+  A2  110.00 |    +279    +279 |   -5.2    -4.9 |   +0.8    -1.1 |                -0.3
+  D3  146.83 |    -221    -221 |   +5.9    +5.8 |   +1.2    +0.7 |                +0.0
+  G3  196.00 |    +163    +163 |   -2.8    -2.8 |   -0.1    +0.0 |                -0.2
+  B3  246.94 |     +79     +79 |   -4.8    -4.8 |   -4.1    -4.1 |                -0.2
+  E4  329.63 |     +77     +77 |   -3.4    -3.4 |   -5.4    -5.5 |                +0.0
+
+largest log-vs-port difference (B and C): 1.9 cents
+ACF with the refinement sign fixed: worst 0.3 cents

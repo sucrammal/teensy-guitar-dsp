@@ -1,0 +1,14 @@
+FFT bin width 43.07 Hz  (a semitone at 82 Hz is 4.9 Hz)
+
+    true note             A fft_peak            B fft_parab                  C acf
+                Hz      cents   Hz      cents   Hz      cents
+   82.41   E2   86.13      +76c    82.13       -6c    82.41       +0c 
+  110.00   A2  129.20     +279c   109.67       -5c   110.05       +1c 
+  146.83   D3  129.20     -221c   147.33       +6c   146.93       +1c 
+  196.00   G3  215.33     +163c   195.68       -3c   195.99       -0c 
+  246.94   B3  258.40      +79c   246.25       -5c   246.36       -4c 
+  329.63   E4  344.53      +77c   328.98       -3c   328.61       -5c 
+
+  A fft_peak   median |error|   120.7 cents   worst   278.5 cents
+  B fft_parab  median |error|     5.0 cents   worst     5.9 cents
+  C acf        median |error|     1.0 cents   worst     5.4 cents

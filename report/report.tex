@@ -1,0 +1,186 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,graphicx,booktabs,enumitem,microtype}
+\usepackage[font=small,labelfont=bf,skip=3pt]{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\titleformat{\section}{\normalsize\bfseries\scshape}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\graphicspath{{../figs/}}
+
+\title{\vspace{-0.4in}\Large\bfseries Real-Time Guitar DSP on a Teensy 4.1:\\ Pitch Detection and Alias-Free Distortion}
+\author{Marcus Lam (sml2286) \and Shawn Kathuria (shk2199)\\[2pt]
+\small ELEN E4810 Digital Signal Processing, Fall 2026 \quad
+\small\url{https://github.com/sucrammal/teensy-guitar-dsp}}
+\date{\vspace{-0.3in}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+We built a guitar tuner and a soft-clip distortion effect on a Teensy 4.1 microcontroller running at 44.1\,kHz. The tuner compares three pitch estimators. Picking the largest bin of a 1024-point FFT misses by up to 279 cents, parabolic interpolation gets within about 5 cents, and autocorrelation within about 1 cent on test tones. On a guitar recording the FFT methods fail on the low strings, whose 2nd harmonic is stronger than the fundamental. Autocorrelation stays within 5 cents on 98\% of frames, once a sign error we found in its interpolation step is fixed. The distortion is a tanh curve, which creates harmonics above the Nyquist frequency that fold back as out-of-tune tones. Running the curve at 8$\times$ the sample rate and filtering with a 192-tap Kaiser FIR should remove them. Our first version removed only 12\,dB, because the filter's overshoot was clipped at the 16-bit output. Moving one gain stage ahead of that clip lowers the aliasing by 66\,dB at full drive.
+\end{abstract}
+
+\section{Introduction}
+Most guitar pedals are now digital, and a low-cost microcontroller has to do their DSP in real time. The Teensy Audio Library~[6] processes 128-sample blocks at 44.1\,kHz, which leaves 2.9\,ms per block. We looked at two problems that come straight from the course. Can a tuner reach the roughly 5-cent accuracy a player needs when its FFT bins are much wider than a semitone? Can a distortion effect avoid aliasing when its nonlinearity creates harmonics far above the 22.05\,kHz Nyquist frequency?
+
+\textbf{Platform.} A Teensy 4.1 (600\,MHz Cortex-M7) acts as a USB audio device. A Mac plays a file into it, the firmware processes it, and the Mac records what comes back. There is no analog stage, so every run is repeatable. A potentiometer sets the effect parameter, and the serial port reports the tuner's estimates and the CPU load. We compared each result with a prediction, which is how we found the two bugs described below.
+
+\section{Tuner}
+The library's 1024-point FFT has bins 43.07\,Hz apart, but at low E (82.41\,Hz) a semitone is only 4.9\,Hz wide, so the largest bin cannot tune a guitar. The sketch runs three estimators on the same input.
+
+\textbf{A. FFT peak:} $\hat f = k f_s/N$ for the largest Hann-windowed bin $k$.
+
+\textbf{B. Parabolic interpolation~[3]:} fit a parabola through the dB magnitudes $a,b,c$ of bins $k-1,k,k+1$. Its peak is offset from bin $k$ by
+\begin{equation}
+\delta = \tfrac12\,\frac{a-c}{a-2b+c},\qquad \hat f=(k+\delta)\,\frac{f_s}{N}.
+\end{equation}
+
+\textbf{C. Autocorrelation (ACF)~[4]:} over a 2048-sample frame (46\,ms, about 3.8 periods of low E), compute
+\begin{equation}
+r[\ell]=\frac{1}{N-\ell}\sum_{n=0}^{N-\ell-1}x[n]\,x[n+\ell]
+\end{equation}
+for lags $\ell$ from 98 to 630 samples (450 down to 70\,Hz). The peak lag $\ell^\ast$ is the period, refined with the same parabola, so $\hat f=f_s/(\ell^\ast+\delta)$. This measures the period directly, so it does not depend on the FFT's bin spacing.
+
+\begin{table}[t]
+\centering\small\setlength{\tabcolsep}{4.5pt}
+\caption{Tuner error in cents (100 cents = 1 semitone) for a sustained test tone at each open-string frequency. A, B, C: median of the Teensy's log. Last column: Python version of C with the sign error fixed.}
+\label{tab:tuner}
+\begin{tabular}{lrrrrr}
+\toprule
+String & Hz & A: peak & B: parab. & C: ACF & C fixed\\
+\midrule
+E2 & 82.41  & $+76$  & $-5.9$ & $+0.0$ & $+0.1$\\
+A2 & 110.00 & $+279$ & $-5.2$ & $+0.8$ & $-0.3$\\
+D3 & 146.83 & $-221$ & $+5.9$ & $+1.2$ & $+0.0$\\
+G3 & 196.00 & $+163$ & $-2.8$ & $-0.1$ & $-0.2$\\
+B3 & 246.94 & $+79$  & $-4.8$ & $-4.1$ & $-0.2$\\
+E4 & 329.63 & $+77$  & $-3.4$ & $-5.4$ & $+0.0$\\
+\midrule
+\multicolumn{2}{l}{Median $|$error$|$} & 121 & 5.0 & 1.0 & $\le0.3$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Test tones on the Teensy.} Table~\ref{tab:tuner} gives the Teensy's median error for a sustained tone at each open-string frequency. Peak-picking is off by up to 279 cents. Parabolic interpolation brings that down to 3--6 cents. Autocorrelation is within about 1 cent on the four lower strings, but reads 4--5 cents flat on B3 and E4.
+
+\textbf{The octave error.} Our first ACF took the largest value of $r[\ell]$. The autocorrelation of a periodic signal peaks at every multiple of the period, so the largest peak can be at twice the true period. On D3 the tuner read 73.4\,Hz, an octave low, in 60\% of frames (Fig.~\ref{fig:tuner}, left). The sketch now takes the first peak that reaches 85\% of the largest one, which removed every octave error (Fig.~\ref{fig:tuner}, right).
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{tuner_octave.png}
+\caption{Teensy log for a D3 tone (146.83\,Hz). Left: taking the largest ACF peak, an octave low in 60\% of frames. Right: taking the first peak within 85\% of the largest. Red: FFT peak, stuck on the 129.2\,Hz bin.}
+\label{fig:tuner}
+\end{figure}
+
+\textbf{A sign error.} To explain the flat readings on B3 and E4 we rewrote the three estimators in Python (\code{tuner\_model.py}) and fed them sine waves at the same frequencies. The Python version matches the Teensy within 2 cents on every string, but only if it copies one line of the sketch exactly. The sketch computed $f_s/(\ell^\ast-\delta)$ instead of $f_s/(\ell^\ast+\delta)$, which moves the estimate away from the true peak instead of toward it. The error is at most one sample of lag. That is 3 cents of low E's 535-sample period but 13 cents of high E's 134 samples, which is why only the top strings showed it. With the sign corrected the error is under 0.3 cents on all six strings (Table~\ref{tab:tuner}, last column).
+
+\begin{table}[t]
+\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Guitar recording, 176 frames per string. B: share of frames where parabolic interpolation found the fundamental. C: median ACF error in cents, with the sign error and with it fixed. Last column: frames at least an octave off when the 85\% rule is turned off.}
+\label{tab:guitar}
+\begin{tabular}{lrrrr}
+\toprule
+ & B finds & \multicolumn{2}{c}{C: ACF error} & Octave errors\\
+String & fundamental & sign error & fixed & without rule\\
+\midrule
+E2 & 0\%   & $+2.1$ & $+0.7$ & 0\%\\
+A2 & 71\%  & $-0.4$ & $+2.5$ & 0\%\\
+D3 & 87\%  & $+3.0$ & $+2.5$ & 15\%\\
+G3 & 100\% & $+1.3$ & $-0.1$ & 41\%\\
+B3 & 100\% & $-6.6$ & $-0.1$ & 52\%\\
+E4 & 100\% & $-4.5$ & $-0.1$ & 32\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{A guitar recording.} A sine is the easy case, so we ran the same Python estimators on \code{audio/baseline.wav}, the audio of a guitar-tuning video from YouTube in which each open string is played four times in standard tuning (\code{guitar\_real.py}). We analysed a 2048-sample frame every 46\,ms from 0.2 to 2.2\,s after each pluck, 1056 frames in all. As the true pitch of each frame we took the fundamental's peak in a zero-padded 8192-point FFT centred on the same instant, which has four times the frequency resolution. For low E, whose fundamental is weak, we used half the frequency of the 2nd harmonic. Table~\ref{tab:guitar} shows three things.
+
+\emph{The FFT methods fail on the low strings.} Low E's fundamental is 16\,dB weaker than its 2nd harmonic (Fig.~\ref{fig:guitar}, left), so the largest bin belongs to the wrong harmonic, and method B never found the fundamental. On A2 and D3 it jumped to the 2nd harmonic in 28\% and 13\% of frames. The test tones could not show this.
+
+\emph{Autocorrelation is not affected,} because its largest peak is still at the true period (Fig.~\ref{fig:guitar}, right). With the sign error it is within 5 cents of the true pitch on 73\% of frames. With the sign fixed it is within 5 cents on 98\%, with a median error of 0.8 cents.
+
+\emph{The octave rule is needed.} Without it the ACF reads at least an octave low on 15--52\% of frames on the four upper strings. With it, none of the 1056 frames is an octave off.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{guitar_tuner.png}
+\caption{One low-E frame of the guitar recording. Left: the 1024-point FFT bins (dots) over a finer 8192-point spectrum. Green: fundamental. Red: 2nd harmonic, 16\,dB stronger. Right: the ACF still peaks at the true period (green), not at half of it (red).}
+\label{fig:guitar}
+\end{figure}
+
+\section{Distortion}
+The drive effect is $y[n]=s(g\,x[n])$, where $s(u)=\tanh(2.5u)$ is stored as a 257-point table and the knob sets the gain $g$ from 0.5 to 30.5. A sine at $f_0$ through this curve comes out with odd harmonics $3f_0, 5f_0, \ldots$ At high gain the curve is close to a hard clip, and those harmonics fall off slowly. Any harmonic above $f_s/2$ folds back to
+\begin{equation}
+f_\text{alias}=\bigl|\,\bigl((hf_0+f_s/2)\bmod f_s\bigr)-f_s/2\,\bigr|.
+\end{equation}
+For $f_0=5$\,kHz the 3rd harmonic at 15\,kHz is fine, but the 5th, 7th and 9th land at 19.1\,kHz, 9.1\,kHz and 900\,Hz. None is a multiple of 5\,kHz, so they sound like out-of-tune tones.
+
+\textbf{Oversampled design~[5].} The standard fix is to run the curve at a higher sample rate, where the harmonics fit, and filter them out before coming back down. We wrote a new audio object, \code{AudioEffectDriveOS}, that does this in three steps per block:
+\begin{enumerate}
+\item Interpolate by $L=8$ to 352.8\,kHz with a polyphase FIR.
+\item Apply the gain and the tanh table to every sample.
+\item Low-pass with the same 192-tap FIR and keep every 8th sample.
+\end{enumerate}
+\code{design\_filters.py} designs the filter with a Kaiser window~[2] ($\beta=7$, cutoff 20\,kHz). It has to pass the 15\,kHz 3rd harmonic and stop the 25\,kHz 5th, the first one that would fold. It is flat to 15\,kHz and at least 73.5\,dB down from 25\,kHz up (Fig.~\ref{fig:aa}). The path costs 384 multiply-adds per output sample and adds 0.5\,ms of delay. A serial command switches between the naive and oversampled paths, which use the same table and gain, so the only difference is the rate at which the curve runs.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{aa_filter.png}
+\caption{The 192-tap Kaiser FIR at 352.8\,kHz. Green: 15\,kHz, which must pass. Red: the 25, 35 and 45\,kHz harmonics that would fold.}
+\label{fig:aa}
+\end{figure}
+
+\textbf{How we measured.} The drive results come from a Python model of the sketch (\code{simulate\_drive.py}) that repeats its arithmetic step by step, including the 16-bit output. As a check, we compiled the sketch's own C++ on a PC, and its output matches the model to within one step of the 16-bit output. The test signal is a 5\,kHz sine at 0.13 of full scale. That tone repeats exactly every 441 samples, so an FFT over a whole number of periods puts each harmonic and each alias in its own bin. Everything that is not at 5 or 15\,kHz is error, and we add up its power.
+
+\textbf{Results.} At full drive ($g=30.5$) the naive path folds the 5th to 15th harmonics back in at $-14.5$ to $-30.2$\,dBc (Fig.~\ref{fig:spec}a), at the frequencies Eq.~(3) predicts. In total the error is 12.5\,dB below the wanted output. Our first oversampled version should have removed these tones. It left them at $-26$ to $-62$\,dBc, only 12\,dB better (Fig.~\ref{fig:spec}b).
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{drive_sine5k.png}
+\caption{Output spectrum for a 5\,kHz sine at full drive. (a) Naive, with each folded harmonic labelled by its origin. (b) 8$\times$ oversampled, with the makeup gain after the output clamp. (c) 8$\times$ oversampled, with the gain before the clamp.}
+\label{fig:spec}
+\end{figure}
+
+\textbf{The cause was a second clip.} Aliases at the same fold frequencies mean something is clipping at 44.1\,kHz again, and it was the output. At high drive the shaped signal is nearly a square wave, and low-pass filtering a square wave makes it overshoot at each edge (the Gibbs effect). The filter's output peaks at $0.85\times$ full scale for $g=4$, $1.04\times$ for $g=8$ and $1.17\times$ for $g=30.5$. The object clamped that to 16 bits, and only afterwards did the sketch apply its 0.4 makeup gain. That clamp is a hard clip at the base rate, so it aliases. Applying the 0.4 inside the object, before the clamp, puts every folded tone below $-105$\,dBc (Fig.~\ref{fig:spec}c) and the total error at $-78.7$\,dB, 66\,dB better than naive. The legitimate 15\,kHz harmonic is unchanged.
+
+Fig.~\ref{fig:sweep} shows the whole drive range. Naive error climbs steadily to $-12.5$\,dB. The first oversampler is clean through $g=4$, then jumps to $-38$\,dB at $g=8$, the first setting where the overshoot passes full scale. With the gain before the clamp the error stays between $-77$ and $-82$\,dB at every setting, which is mainly the rounding noise of the 16-bit input and output.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{drive_sweep.png}
+\caption{Error power relative to the wanted output against drive gain, for a 5\,kHz sine.}
+\label{fig:sweep}
+\end{figure}
+
+\textbf{On the guitar recording} the problem is much smaller. The open strings have fundamentals of 82 to 330\,Hz, so only very high harmonics reach 22\,kHz. At full drive the naive path's error is already 66 to 76\,dB below the output, measured against the same curve run at 64$\times$ the sample rate, and oversampling improves it by about 10\,dB. The 5\,kHz sine is a worst case: aliasing matters for high notes and bright sounds, not for open strings.
+
+\section{Limitations and Observations}
+\begin{itemize}
+\item \textbf{The fixes have not been re-recorded on the Teensy.} Both are in the repository (the tuner's sign, and a new drive mode with the gain before the clamp). The tuner fix is supported by the Python version matching the Teensy's logs, and the drive results come from the model, not from Teensy captures.
+\item \textbf{The guitar data are limited.} The recording comes from a tuning video, and its four plucks of each string are nearly identical, so it is effectively one pluck per string. The true pitch is also estimated from the same recording. A guitar played live, over many plucks, would be a better test.
+\item \textbf{The filter's transition band is not protected.} Harmonics between 22 and 25\,kHz are only partly attenuated and fold to 19--22\,kHz, at the very top of the audible range.
+\item \textbf{Parabolic interpolation cannot be fixed by calibration.} Its error on a sine is predictable, but on the low strings it is on the wrong harmonic.
+\item \textbf{Both bugs were easy to miss.} The tuner was a few cents off on two strings of six, and the first oversampler is correct below $g=8$. Each showed up only when a number was compared with a prediction.
+\end{itemize}
+
+\section{Conclusion}
+Both effects run in real time on a microcontroller that costs about \$30. Of the three pitch estimators, only autocorrelation works when a string's fundamental is weak, and with its sign error fixed its median error on the guitar recording is 0.8 cents. For distortion, oversampling only helps if nothing clips again at the base rate. One gain stage on the wrong side of a clamp cost most of the benefit, and moving it lowers the aliasing by 66\,dB.
+
+\textbf{Prior work and ours.} We did not invent Kaiser-window FIR design~[1,\,2], parabolic peak interpolation~[3], autocorrelation pitch estimation~[4], oversampling for nonlinear audio effects~[5], or the Teensy library's FFT and USB audio blocks~[6]. Our work is the oversampled waveshaper and its filter, the three-way tuner comparison with its octave rule, the Python models used to check both against the firmware, and finding and fixing the two bugs.
+
+\textbf{Code and data.} Everything is in the repository linked above. The scripts named in this report are in \code{tools/}. Running \code{tools/reproduce.sh} regenerates every table and figure, and the printed output of each script is saved in \code{results/}.
+
+{\small
+\section*{References}
+\begin{enumerate}[label={[\arabic*]}]
+\item A.\,V. Oppenheim and R.\,W. Schafer, \emph{Discrete-Time Signal Processing}, 3rd ed. Pearson, 2010.
+\item J.\,F. Kaiser, ``Nonrecursive digital filter design using the $I_0$-sinh window function,'' in \emph{Proc. IEEE Int. Symp. Circuits and Systems}, 1974, pp.~20--23.
+\item J.\,O. Smith III, \emph{Spectral Audio Signal Processing}. W3K Publishing, 2011, sec.\ ``Quadratic interpolation of spectral peaks.''
+\item A. de Cheveign\'e and H. Kawahara, ``YIN, a fundamental frequency estimator for speech and music,'' \emph{J. Acoust. Soc. Am.}, vol.~111, no.~4, pp.~1917--1930, 2002.
+\item J. Pakarinen and D.\,T. Yeh, ``A review of digital techniques for modeling vacuum-tube guitar amplifiers,'' \emph{Computer Music J.}, vol.~33, no.~2, pp.~85--100, 2009.
+\item PJRC, ``Teensy Audio Library.'' \url{https://www.pjrc.com/teensy/td_libs_Audio.html}
+\end{enumerate}}
+\end{document}

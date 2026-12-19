@@ -1,0 +1,4 @@
+before_octavefix_146.83.csv: ACF an octave low in 60% of 128 frames
+tuner_146.83.csv: ACF an octave low in 0% of 76 frames
+wrote figs/tuner_octave.png
+audio update CPU, peak over all logs: 4.17% of a block period

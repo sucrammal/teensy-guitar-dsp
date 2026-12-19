@@ -1,0 +1,11 @@
+192 taps, cutoff 20000 Hz at 352800 Hz
+  passband ripple to 15 kHz : 0.00 dB
+  attenuation above 25 kHz : -73.5 dB
+        5 kHz ->    -0.0 dB
+       15 kHz ->    -0.0 dB
+       25 kHz ->  -105.9 dB
+       35 kHz ->   -88.2 dB
+       45 kHz ->  -112.0 dB
+       55 kHz ->   -95.5 dB
+
+wrote drive_os/aa_filter.h

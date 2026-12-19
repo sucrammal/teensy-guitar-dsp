@@ -1,0 +1,20 @@
+drive_os.ino compiled for this machine with -Wall -Wextra
+
+   input                 mode  drive  samples  identical  max diff
+ sine 5k                naive    4.0    88320    100.00%      0 LSB
+ sine 5k                naive   30.5    88320    100.00%      0 LSB
+ sine 5k 8x, gain after clamp    4.0    88320     99.32%      1 LSB
+ sine 5k 8x, gain after clamp   30.5    88320    100.00%      0 LSB
+ sine 5k 8x, gain before clamp    4.0    88320    100.00%      0 LSB
+ sine 5k 8x, gain before clamp   30.5    88320     99.32%      1 LSB
+  guitar                naive    4.0    88320     99.94%      1 LSB
+  guitar                naive   30.5    88320    100.00%      0 LSB
+  guitar 8x, gain after clamp    4.0    88320     99.78%      1 LSB
+  guitar 8x, gain after clamp   30.5    88320     99.72%      1 LSB
+  guitar 8x, gain before clamp    4.0    88320     99.91%      1 LSB
+  guitar 8x, gain before clamp   30.5    88320     99.88%      1 LSB
+
+largest difference between the compiled sketch and the model: 1 LSB of 16 bits
+compiled sketch, 5 kHz sine, drive 30.5,                  naive: error/wanted  -12.5 dB
+compiled sketch, 5 kHz sine, drive 30.5,   8x, gain after clamp: error/wanted  -24.7 dB
+compiled sketch, 5 kHz sine, drive 30.5,  8x, gain before clamp: error/wanted  -78.7 dB
